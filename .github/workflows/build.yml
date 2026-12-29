@@ -19,19 +19,30 @@ jobs:
         with:
           path: ${{ github.event.repository.name }}
       - uses: arduino/setup-arduino-cli@v2
+      - name: Cache board
+        uses: actions/cache@v5
+        with:
+          path: ~/.arduino15
+          key: esp8266-${{ runner.os }}-v1
       - name: Pasang board
         run: |
           arduino-cli core update-index --additional-urls "$ESP"
           arduino-cli core install esp8266:esp8266 --additional-urls "$ESP"
       - name: Pasang library
         run: |
-          sed -n 's/^library=//p' "$NAMA/engine/proyek.txt" | tr -d '\r' | while read -r lib; do
-            arduino-cli lib install "$lib"
+          sed -n 's/^library=//p' "$NAMA/engine/proyek.txt" | tr -d '\r' | while read -r lib || [ -n "$lib" ]; do
+            arduino-cli lib install "$lib" || { echo "::error file=engine/proyek.txt::Library tidak bisa dipasang: $lib"; exit 1; }
           done
       - name: Kompilasi
         run: |
+          set -o pipefail
+          [ -f "$NAMA/$NAMA.ino" ] || { echo "::error::File utama harus bernama $NAMA.ino"; exit 1; }
           papan=$(sed -n 's/^board=//p' "$NAMA/engine/proyek.txt" | tr -d '\r')
-          arduino-cli compile --fqbn "$papan" --libraries "$NAMA/library" --output-dir out "$NAMA"
+          if ! arduino-cli compile --fqbn "$papan" --libraries "$NAMA/library" --output-dir out "$NAMA" 2>&1 | tee log; then
+            sed -nE "s#^.*/$NAMA/([^:]+):([0-9]+):[0-9]+: (fatal )?error: (.*)#::error file=\1,line=\2::\4#p" log | head -n 10
+            grep -q 'error:' log || echo "::error::$(grep . log | tail -n 3 | tr '\n' ' ')"
+            exit 1
+          fi
       - name: Simpan bin
         run: |
           [[ $VERSI =~ ^v[0-9]+(\.[0-9]+)*$ ]]
@@ -41,4 +52,5 @@ jobs:
           git config user.email github-actions@users.noreply.github.com
           git add bin
           git commit -m "BIN $VERSI"
+          git pull --rebase
           git push

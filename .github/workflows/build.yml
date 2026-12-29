@@ -1,0 +1,44 @@
+name: Generate BIN
+on:
+  workflow_dispatch:
+    inputs:
+      versi:
+        description: Versi, contoh v1.0
+        required: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      NAMA: ${{ github.event.repository.name }}
+      VERSI: ${{ inputs.versi }}
+      ESP: https://arduino.esp8266.com/stable/package_esp8266com_index.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ${{ github.event.repository.name }}
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Pasang board
+        run: |
+          arduino-cli core update-index --additional-urls "$ESP"
+          arduino-cli core install esp8266:esp8266 --additional-urls "$ESP"
+      - name: Pasang library
+        run: |
+          sed -n 's/^library=//p' "$NAMA/engine/proyek.txt" | tr -d '\r' | while read -r lib; do
+            arduino-cli lib install "$lib"
+          done
+      - name: Kompilasi
+        run: |
+          papan=$(sed -n 's/^board=//p' "$NAMA/engine/proyek.txt" | tr -d '\r')
+          arduino-cli compile --fqbn "$papan" --libraries "$NAMA/library" --output-dir out "$NAMA"
+      - name: Simpan bin
+        run: |
+          [[ $VERSI =~ ^v[0-9]+(\.[0-9]+)*$ ]]
+          cp out/*.ino.bin "$NAMA/bin/$NAMA-$VERSI.bin"
+          cd "$NAMA"
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add bin
+          git commit -m "BIN $VERSI"
+          git push
